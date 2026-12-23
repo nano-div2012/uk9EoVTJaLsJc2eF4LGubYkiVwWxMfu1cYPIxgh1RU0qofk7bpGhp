@@ -1,11 +1,840 @@
 <!DOCTYPE html>
-<html>
+<html lang="id">
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
-    <meta http-equiv="Refresh" content="0; url='https://example.com/'" />
-    <script>window.location.replace("https://example.com/");</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>lumixcam</title>
+  <style>
+    :root {
+      --amber: #f3b823;
+      --amber-dim: rgba(243, 184, 35, 0.18);
+      --glass: rgba(18, 20, 24, 0.44);
+      --glass-strong: rgba(15, 17, 21, 0.72);
+      --line: rgba(255, 255, 255, 0.14);
+      --line-amber: rgba(243, 184, 35, 0.55);
+      --text: #f4f5f7;
+      --muted: rgba(244, 245, 247, 0.58);
+      --blur: blur(22px) saturate(155%);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #060709; color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+    }
+
+    .app { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; }
+
+    /* Viewfinder */
+    .stage { position: absolute; inset: 0; background: #060709; overflow: hidden; }
+    video#rawCam { display: none; }
+    canvas#viewCanvas { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+    .glass {
+      background: var(--glass);
+      backdrop-filter: var(--blur);
+      -webkit-backdrop-filter: var(--blur);
+      border: 1px solid var(--line);
+    }
+
+    /* Top bar */
+    .top-bar {
+      position: relative; z-index: 12;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: max(14px, env(safe-area-inset-top)) 14px 0;
+    }
+    .ev-chip {
+      height: 34px; padding: 0 12px; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--amber);
+      font-size: 12px; font-weight: 600; letter-spacing: 0.4px;
+      display: inline-flex; align-items: center; cursor: pointer;
+    }
+    .top-pills {
+      height: 34px; padding: 0 6px; border-radius: 999px;
+      display: inline-flex; align-items: center; gap: 2px;
+      overflow-x: auto; scrollbar-width: none; max-width: 74vw;
+    }
+    .top-pills::-webkit-scrollbar { display: none; }
+    .pill-btn {
+      border: 0; background: transparent; color: var(--text);
+      height: 26px; padding: 0 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; letter-spacing: 0.4px;
+      display: inline-flex; align-items: center; gap: 5px;
+      cursor: pointer; white-space: nowrap;
+    }
+    .pill-btn.active { background: var(--amber-dim); color: var(--amber); box-shadow: inset 0 0 0 1px var(--line-amber); }
+    .lut-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.32); }
+    .pill-btn.active .lut-dot { background: var(--amber); }
+
+    /* Mode HUD badge */
+    .mode-hud {
+      position: relative; z-index: 10; align-self: center; margin-top: 10px;
+      padding: 4px 10px; border-radius: 999px; font-size: 10px; font-weight: 600;
+      letter-spacing: 0.8px; color: var(--muted);
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+    .mode-hud .cam-link {
+      border: 0; background: transparent; color: var(--amber);
+      font-size: 10px; font-weight: 700; letter-spacing: 0.5px; cursor: pointer; padding: 0;
+    }
+
+    /* Focus & Tracking brackets */
+    .focus-ring {
+      position: absolute; z-index: 8; width: 68px; height: 68px;
+      border: 1px solid var(--amber); border-radius: 4px;
+      transform: translate(-50%, -50%); pointer-events: none; display: none;
+    }
+    .track-frame {
+      position: absolute; z-index: 9; width: 92px; height: 92px;
+      transform: translate(-50%, -50%); pointer-events: none; display: none;
+    }
+    .track-frame::before, .track-frame::after {
+      content: ""; position: absolute; inset: 0;
+      border: 1.5px solid var(--amber); border-radius: 6px;
+      clip-path: polygon(0 0, 22px 0, 22px 2px, 2px 2px, 2px 22px, 0 22px, 0 100%, 22px 100%, 22px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 22px), 0 calc(100% - 22px), 100% 0, calc(100% - 22px) 0, calc(100% - 22px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 22px, 100% 22px, 100% 100%, calc(100% - 22px) 100%, calc(100% - 22px) calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) calc(100% - 22px), 100% calc(100% - 22px));
+    }
+    .track-tag {
+      position: absolute; top: -18px; left: 0;
+      font-size: 9px; font-weight: 700; letter-spacing: 0.7px;
+      color: var(--amber); background: rgba(10,12,15,0.75);
+      padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line-amber);
+    }
+
+    /* Pro bar */
+    .pro-strip {
+      position: relative; z-index: 11; margin: 0 14px 8px; padding: 8px 10px;
+      border-radius: 16px; display: none; flex-direction: column; gap: 8px;
+    }
+    .pro-strip.show { display: flex; }
+    .pro-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+    .pro-cell {
+      border: 1px solid var(--line); background: rgba(255,255,255,0.03);
+      border-radius: 10px; padding: 6px 4px; text-align: center; cursor: pointer;
+    }
+    .pro-cell.active { border-color: var(--line-amber); background: var(--amber-dim); }
+    .pro-cell span { display: block; font-size: 9px; color: var(--muted); letter-spacing: 0.6px; }
+    .pro-cell strong { font-size: 11px; color: var(--text); font-weight: 600; }
+
+    /* Bottom controls */
+    .bottom-wrap {
+      position: relative; z-index: 12;
+      padding: 0 14px max(14px, env(safe-area-inset-bottom));
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .zoom-bar { display: flex; align-items: center; justify-content: space-between; }
+    .round-btn {
+      width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line);
+      color: var(--text); font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
+      display: grid; place-items: center; cursor: pointer;
+    }
+    .round-btn.active { border-color: var(--line-amber); color: var(--amber); background: var(--amber-dim); }
+    .zoom-seg { display: inline-flex; align-items: center; padding: 3px; border-radius: 999px; gap: 2px; }
+    .z-btn {
+      border: 0; background: transparent; color: var(--text);
+      width: 36px; height: 32px; border-radius: 999px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .z-btn.active { background: var(--amber-dim); color: var(--amber); box-shadow: inset 0 0 0 1px var(--line-amber); }
+
+    .shutter-bar { display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
+    .thumb-btn {
+      width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line);
+      overflow: hidden; cursor: pointer; display: grid; place-items: center;
+      font-size: 10px; font-weight: 700; color: var(--muted);
+    }
+    .thumb-btn img { width: 100%; height: 100%; object-fit: cover; }
+    .shutter {
+      width: 74px; height: 74px; border-radius: 50%;
+      border: 2.5px solid var(--text); background: transparent; padding: 4px; cursor: pointer;
+    }
+    .shutter-core {
+      width: 100%; height: 100%; border-radius: 50%; background: var(--text);
+      transition: transform 0.12s ease, border-radius 0.12s ease, background 0.12s ease;
+    }
+    .shutter.rec .shutter-core { background: #e5483b; border-radius: 16px; transform: scale(0.62); }
+
+    /* Mode dial */
+    .mode-dial {
+      display: flex; align-items: center; gap: 4px;
+      overflow-x: auto; scroll-snap-type: x mandatory;
+      padding: 5px 10px; border-radius: 999px; scrollbar-width: none;
+    }
+    .mode-dial::-webkit-scrollbar { display: none; }
+    .mode-tab {
+      scroll-snap-align: center; border: 0; background: transparent;
+      color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 0.9px;
+      padding: 6px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+    }
+    .mode-tab.active { color: var(--amber); background: var(--amber-dim); box-shadow: inset 0 0 0 1px var(--line-amber); }
+
+    /* Bottom sheet */
+    .sheet {
+      position: fixed; left: 10px; right: 10px; bottom: 10px; z-index: 30;
+      border-radius: 22px; padding: 14px; display: none; flex-direction: column; gap: 12px;
+      max-height: 68vh; overflow-y: auto; background: var(--glass-strong);
+    }
+    .sheet.open { display: flex; }
+    .sheet-top { display: flex; align-items: center; justify-content: space-between; }
+    .sheet-top span { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--amber); }
+    .sheet-top button {
+      border: 1px solid var(--line); background: rgba(255,255,255,0.06);
+      color: var(--text); border-radius: 999px; padding: 4px 10px; font-size: 10px; font-weight: 600; cursor: pointer;
+    }
+    .menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+    .m-tile {
+      border: 1px solid var(--line); background: rgba(255,255,255,0.03);
+      color: var(--text); border-radius: 12px; padding: 10px 6px;
+      font-size: 10px; font-weight: 700; letter-spacing: 0.5px; cursor: pointer; text-align: center;
+    }
+    .m-tile.active { border-color: var(--line-amber); color: var(--amber); background: var(--amber-dim); }
+    .range-line { display: flex; align-items: center; gap: 10px; font-size: 10px; color: var(--muted); }
+    .range-line input { flex: 1; accent-color: var(--amber); }
+
+    /* Intro splash */
+    .intro-screen {
+      position: fixed; inset: 0; z-index: 60;
+      background: #060709;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: max(36px, env(safe-area-inset-top)) 24px max(28px, env(safe-area-inset-bottom));
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+    }
+    .intro-screen.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+    .intro-top { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 12px; }
+    .intro-lens {
+      width: 112px; height: 112px; border-radius: 28px;
+      background: radial-gradient(circle at 35% 30%, #2b2f38, #0f1115 72%);
+      border: 1px solid rgba(255,255,255,0.16);
+      box-shadow: 0 18px 44px rgba(0,0,0,0.65), inset 0 0 0 2px rgba(243,184,35,0.45);
+      display: grid; place-items: center;
+    }
+    .intro-lens-ring {
+      width: 78px; height: 78px; border-radius: 50%;
+      border: 3px solid #262930;
+      box-shadow: 0 0 0 2px rgba(243,184,35,0.65), inset 0 0 18px rgba(0,0,0,0.9);
+      background: radial-gradient(circle at 32% 28%, rgba(120,175,235,0.28), rgba(12,14,18,0.95) 65%);
+      display: grid; place-items: center;
+    }
+    .intro-lens-core {
+      width: 26px; height: 26px; border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, rgba(243,184,35,0.55), #07080a 70%);
+      border: 1px solid rgba(255,255,255,0.18);
+    }
+    .intro-title { font-size: 20px; font-weight: 800; letter-spacing: 3.5px; color: var(--text); }
+    .intro-desc { max-width: 310px; text-align: center; font-size: 12px; line-height: 1.65; color: var(--muted); }
+    .intro-credits {
+      width: 100%; max-width: 340px; border-top: 1px solid var(--line); padding-top: 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .intro-thanks { text-align: center; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--amber); }
+    .credits-table { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; font-size: 12px; text-align: center; }
+    .credits-head { font-size: 10px; color: var(--muted); letter-spacing: 0.6px; }
+    .credits-name { font-weight: 700; color: var(--text); }
+    .intro-actions { width: 100%; max-width: 340px; display: flex; justify-content: center; margin-top: 6px; }
+    .enter-btn {
+      border: 1px solid var(--line-amber); background: var(--amber-dim);
+      color: var(--amber); border-radius: 999px; padding: 9px 22px;
+      font-size: 11px; font-weight: 700; letter-spacing: 1px; cursor: pointer;
+    }
+
+    /* Non-blocking toast near top notification area */
+    .toast-note {
+      position: fixed; left: 50%; top: max(64px, calc(env(safe-area-inset-top) + 52px));
+      transform: translateX(-50%); z-index: 25;
+      padding: 6px 12px; border-radius: 999px;
+      font-size: 10px; font-weight: 600; letter-spacing: 0.4px;
+      color: var(--text); opacity: 0; pointer-events: none;
+      transition: opacity 0.25s ease; white-space: nowrap;
+    }
+    .toast-note.show { opacity: 1; }
+
+    /* Gallery overlay */
+    .gallery {
+      position: fixed; inset: 0; z-index: 40; background: rgba(6, 7, 9, 0.94);
+      backdrop-filter: blur(20px); display: none; flex-direction: column; padding: 16px; gap: 12px;
+    }
+    .gallery.open { display: flex; }
+    .g-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; overflow-y: auto; }
+    .g-item { position: relative; border-radius: 10px; overflow: hidden; aspect-ratio: 3/4; border: 1px solid var(--line); }
+    .g-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .g-item a {
+      position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,0.72);
+      color: var(--text); font-size: 9px; font-weight: 700; padding: 3px 6px; border-radius: 6px; text-decoration: none;
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;background-color:#ffffff;display:flex;justify-content:center;align-items:center;height:100vh;font-family:sans-serif;">
-    Redirecting...
+<body>
+  <div class="intro-screen" id="introScreen">
+    <div class="intro-top">
+      <div class="intro-lens" aria-hidden="true">
+        <div class="intro-lens-ring">
+          <div class="intro-lens-core"></div>
+        </div>
+      </div>
+      <div class="intro-title">LUMIXCAM</div>
+      <div class="intro-desc">
+        Aplikasi ini sepenuhnya gratis.<br />
+        Aplikasi ini dibuat oleh Arkhan dan Radit (sebagai support).
+      </div>
+    </div>
+
+    <div class="intro-credits">
+      <div class="intro-thanks">Special thanks for Arkhan dan Radit</div>
+      <div class="credits-table">
+        <div class="credits-head">Developer</div>
+        <div class="credits-head">admin/support</div>
+        <div class="credits-name">Arkhan</div>
+        <div class="credits-name">Radit</div>
+      </div>
+      <div class="intro-actions">
+        <button class="enter-btn" id="enterCamBtn" type="button">MASUK KAMERA</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="glass toast-note" id="toastNote"></div>
+  <div class="app">
+    <div class="stage" id="stage">
+      <video id="rawCam" autoplay playsinline muted></video>
+      <canvas id="viewCanvas"></canvas>
+      <div class="focus-ring" id="focusRing"></div>
+      <div class="track-frame" id="trackFrame"><div class="track-tag">TRACKING</div></div>
+    </div>
+
+    <div class="top-bar">
+      <button class="glass ev-chip" id="evBtn">EV 0,0</button>
+      <div class="glass top-pills">
+        <button class="pill-btn" id="flashBtn">FLASH</button>
+        <button class="pill-btn" id="gridBtn">GRID</button>
+        <button class="pill-btn" id="lutToggleBtn"><span class="lut-dot"></span>LUT</button>
+        <button class="pill-btn" id="lutSheetBtn">PRESET</button>
+        <button class="pill-btn" id="menuBtn">MENU</button>
+      </div>
+    </div>
+
+    <div class="glass mode-hud" id="modeHud">
+      <span id="hudText">4:3 · STD</span>
+      <button class="cam-link" id="retryCamBtn" type="button">CAM</button>
+    </div>
+
+    <div class="glass pro-strip" id="proStrip">
+      <div class="pro-row" id="proRow"></div>
+      <div class="range-line">
+        <span id="proLabel">ISO</span>
+        <input type="range" id="proSlider" min="0" max="100" value="25" />
+        <span id="proVal">200</span>
+      </div>
+    </div>
+
+    <div class="bottom-wrap">
+      <div class="zoom-bar">
+        <button class="glass round-btn" id="lockBtn">AE</button>
+        <div class="glass zoom-seg" id="zoomSeg">
+          <button class="z-btn active" data-z="1">1x</button>
+          <button class="z-btn" data-z="2">2x</button>
+          <button class="z-btn" data-z="3">3x</button>
+          <button class="z-btn" data-z="5">5x</button>
+        </div>
+        <button class="glass round-btn" id="trackBtn">TRK</button>
+      </div>
+
+      <div class="shutter-bar">
+        <button class="glass thumb-btn" id="galleryBtn">GAL</button>
+        <button class="shutter" id="shutterBtn" aria-label="Shutter"><div class="shutter-core"></div></button>
+        <button class="glass round-btn" id="switchBtn">CAM</button>
+      </div>
+
+      <div class="glass mode-dial" id="modeDial"></div>
+    </div>
+  </div>
+
+  <div class="glass sheet" id="sheet">
+    <div class="sheet-top">
+      <span id="sheetTitle">MENU</span>
+      <button id="closeSheetBtn" type="button">TUTUP</button>
+    </div>
+    <div id="sheetContent"></div>
+  </div>
+
+  <div class="gallery" id="gallery">
+    <div class="sheet-top">
+      <span>GALERI LUMIXCAM</span>
+      <button id="closeGalleryBtn" type="button">TUTUP</button>
+    </div>
+    <div class="g-grid" id="galleryGrid"></div>
+  </div>
+
+  <script>
+    const MODES = ["SELANG WAKTU", "GERAK LAMBAT", "SINEMATIK", "VIDEO", "FOTO", "POTRET", "XPAN", "MALAM", "PRO"];
+    const LUTS = [
+      { id: "none", name: "MATI", filter: "none" },
+      { id: "apple_log", name: "APPLE LOG", filter: "contrast(0.84) brightness(1.06) saturate(0.72)" },
+      { id: "apple_bright", name: "APPLE LOG BRIGHT", filter: "contrast(0.92) brightness(1.18) saturate(0.96)" },
+      { id: "apple_vivid", name: "APPLE LOG VIVID", filter: "contrast(1.08) brightness(1.08) saturate(1.32)" },
+      { id: "rec709", name: "REC.709", filter: "contrast(1.05) brightness(1.02) saturate(1.08)" },
+      { id: "teal_orange", name: "TEAL & ORANGE", filter: "contrast(1.12) saturate(1.22) hue-rotate(-8deg)" },
+      { id: "kodak", name: "KODAK 2383", filter: "contrast(1.14) sepia(0.18) saturate(1.15)" },
+      { id: "eterna", name: "FUJI ETERNA", filter: "contrast(0.95) brightness(1.03) saturate(0.86)" }
+    ];
+    const RATIOS = ["4:3", "16:9", "1:1", "PENUH"];
+    const GLASS_MODES = ["LIQUID GLASS", "BURAM", "MATI"];
+
+    const state = {
+      mode: "FOTO",
+      zoom: 1,
+      ev: 0,
+      facing: "environment",
+      camReady: false,
+      camLabel: "READY",
+      flash: false,
+      grid: true,
+      locked: false,
+      tracking: false,
+      trackPt: { x: 0.5, y: 0.45 },
+      focusPt: null,
+      lutOn: false,
+      lutId: "apple_log",
+      lutIntensity: 0.85,
+      ratio: "4:3",
+      glassMode: "LIQUID GLASS",
+      glassClear: 0.56,
+      watermark: true,
+      recording: false,
+      proKey: "ISO",
+      pro: { ISO: 200, SS: "1/125", WB: "5600K", MF: "AF", ISP: "STD" },
+      photos: []
+    };
+
+    const rawCam = document.getElementById("rawCam");
+    const canvas = document.getElementById("viewCanvas");
+    const ctx = canvas.getContext("2d");
+    const hudText = document.getElementById("hudText");
+    const focusRing = document.getElementById("focusRing");
+    const trackFrame = document.getElementById("trackFrame");
+    const sheet = document.getElementById("sheet");
+    const sheetTitle = document.getElementById("sheetTitle");
+    const sheetContent = document.getElementById("sheetContent");
+    const toastNote = document.getElementById("toastNote");
+
+    let stream = null;
+    let prevGray = null;
+    let toastTimer = null;
+
+    function showToast(msg) {
+      toastNote.textContent = msg;
+      toastNote.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastNote.classList.remove("show"), 2000);
+    }
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, canvas.clientWidth * dpr);
+      canvas.height = Math.max(1, canvas.clientHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function applyGlassStyle() {
+      const root = document.documentElement;
+      if (state.glassMode === "MATI") {
+        root.style.setProperty("--glass", "rgba(14, 16, 20, 0.92)");
+        root.style.setProperty("--blur", "none");
+      } else if (state.glassMode === "BURAM") {
+        root.style.setProperty("--glass", "rgba(18, 20, 24, 0.72)");
+        root.style.setProperty("--blur", "blur(10px)");
+      } else {
+        const alpha = (0.72 - state.glassClear * 0.44).toFixed(2);
+        const px = Math.round(14 + state.glassClear * 18);
+        root.style.setProperty("--glass", `rgba(18, 20, 24, ${alpha})`);
+        root.style.setProperty("--blur", `blur(${px}px) saturate(160%)`);
+      }
+    }
+    applyGlassStyle();
+
+    async function startCamera() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      state.camReady = false;
+      state.camLabel = "REQ";
+      updateHud();
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        state.camLabel = "SIM";
+        updateHud();
+        return;
+      }
+
+      const tries = [
+        { video: { facingMode: { ideal: state.facing }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: { facingMode: state.facing }, audio: false },
+        { video: true, audio: false }
+      ];
+
+      for (const c of tries) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(c);
+          rawCam.srcObject = stream;
+          await rawCam.play();
+          state.camReady = true;
+          state.camLabel = state.facing === "environment" ? "REAR" : "FRONT";
+          updateHud();
+          return;
+        } catch (_) {}
+      }
+      state.camLabel = "SIM";
+      updateHud();
+    }
+
+    function updateHud() {
+      const m = state.mode;
+      const extra = m === "VIDEO" || m === "GERAK LAMBAT" ? "2K 30FPS" : m === "XPAN" ? "65:24" : state.ratio;
+      const lutTag = state.lutOn ? LUTS.find(l => l.id === state.lutId)?.name || "LUT" : "LUT OFF";
+      hudText.textContent = `${state.camLabel} · ${extra} · ${lutTag}`;
+      document.getElementById("proStrip").classList.toggle("show", m === "PRO");
+      document.getElementById("shutterBtn").classList.toggle("rec", state.recording);
+    }
+
+    function getFilter() {
+      const evScale = 1 + state.ev * 0.14;
+      const parts = [`brightness(${evScale.toFixed(2)})`];
+      if (state.mode === "PRO") {
+        const isoScale = Math.max(0.85, Math.min(1.4, state.pro.ISO / 400));
+        parts.push(`contrast(${(0.95 + (isoScale - 1) * 0.25).toFixed(2)})`);
+      }
+      if (state.lutOn && state.lutId !== "none") {
+        const lut = LUTS.find(l => l.id === state.lutId);
+        if (lut) parts.push(lut.filter);
+      }
+      return parts.join(" ");
+    }
+
+    function updateTrackingFromFrame(w, h) {
+      if (!state.tracking || state.mode !== "SINEMATIK") return;
+      const sw = 64, sh = 36;
+      const off = document.createElement("canvas");
+      off.width = sw; off.height = sh;
+      const octx = off.getContext("2d");
+      if (state.camReady && rawCam.readyState >= 2) {
+        octx.drawImage(rawCam, 0, 0, sw, sh);
+        const data = octx.getImageData(0, 0, sw, sh).data;
+        if (prevGray) {
+          let sumX = 0, sumY = 0, diffSum = 0;
+          for (let y = 0; y < sh; y++) {
+            for (let x = 0; x < sw; x++) {
+              const i = y * sw + x;
+              const g = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11;
+              const d = Math.abs(g - prevGray[i]);
+              if (d > 22) { sumX += x; sumY += y; diffSum += d; }
+              prevGray[i] = g;
+            }
+          }
+          if (diffSum > 600) {
+            const nx = sumX / (diffSum / 26) / sw;
+            const ny = sumY / (diffSum / 26) / sh;
+            state.trackPt.x += (Math.max(0.16, Math.min(0.84, nx)) - state.trackPt.x) * 0.18;
+            state.trackPt.y += (Math.max(0.22, Math.min(0.78, ny)) - state.trackPt.y) * 0.18;
+          }
+        } else {
+          prevGray = new Float32Array(sw * sh);
+          for (let i = 0; i < sw * sh; i++) {
+            prevGray[i] = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11;
+          }
+        }
+      }
+      trackFrame.style.display = "block";
+      trackFrame.style.left = `${state.trackPt.x * w}px`;
+      trackFrame.style.top = `${state.trackPt.y * h}px`;
+    }
+
+    function render(now) {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.save();
+      ctx.filter = getFilter();
+
+      if (state.camReady && rawCam.readyState >= 2) {
+        const vw = rawCam.videoWidth || 1280;
+        const vh = rawCam.videoHeight || 720;
+        const scale = Math.max(w / vw, h / vh) * state.zoom;
+        const dw = vw * scale, dh = vh * scale;
+        ctx.drawImage(rawCam, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      } else {
+        const t = (now || 0) * 0.00045;
+        const g = ctx.createLinearGradient(0, 0, w, h);
+        g.addColorStop(0, "#11161f");
+        g.addColorStop(0.55, "#231d17");
+        g.addColorStop(1, "#0b0d11");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.06)";
+        ctx.lineWidth = 1;
+        for (let i = 1; i < 6; i++) {
+          ctx.beginPath(); ctx.moveTo(0, (h / 6) * i); ctx.lineTo(w, (h / 6) * i); ctx.stroke();
+        }
+        const ox = w * (0.5 + Math.sin(t) * 0.2);
+        const oy = h * (0.48 + Math.cos(t * 1.2) * 0.1);
+        ctx.fillStyle = "rgba(243, 184, 35, 0.14)";
+        ctx.beginPath(); ctx.arc(ox, oy, 64 * Math.sqrt(state.zoom), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+
+      if (state.mode === "XPAN") {
+        const bh = h * 0.24;
+        ctx.fillStyle = "#050608";
+        ctx.fillRect(0, 0, w, bh);
+        ctx.fillRect(0, h - bh, w, bh);
+      }
+
+      if (state.grid) {
+        ctx.strokeStyle = "rgba(255,255,255,0.14)";
+        ctx.lineWidth = 1;
+        for (let i = 1; i < 3; i++) {
+          ctx.beginPath(); ctx.moveTo((w / 3) * i, 0); ctx.lineTo((w / 3) * i, h); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, (h / 3) * i); ctx.lineTo(w, (h / 3) * i); ctx.stroke();
+        }
+      }
+
+      if (state.mode === "SINEMATIK" && state.tracking) {
+        updateTrackingFromFrame(w, h);
+      } else {
+        trackFrame.style.display = "none";
+      }
+
+      if (state.watermark) {
+        ctx.fillStyle = "rgba(8, 10, 13, 0.56)";
+        ctx.fillRect(16, h - 208, 168, 28);
+        ctx.fillStyle = "#f4f5f7";
+        ctx.font = "600 11px sans-serif";
+        ctx.fillText(`LUMIXCAM · ${state.mode}`, 24, h - 190);
+      }
+
+      requestAnimationFrame(render);
+    }
+    requestAnimationFrame(render);
+
+    // Mode dial
+    const modeDial = document.getElementById("modeDial");
+    MODES.forEach(m => {
+      const b = document.createElement("button");
+      b.className = "mode-tab" + (m === state.mode ? " active" : "");
+      b.textContent = m;
+      b.onclick = () => {
+        state.mode = m;
+        state.recording = false;
+        modeDial.querySelectorAll(".mode-tab").forEach(el => el.classList.toggle("active", el.textContent === m));
+        updateHud();
+      };
+      modeDial.appendChild(b);
+    });
+
+    // Pro controls
+    const proRow = document.getElementById("proRow");
+    const proSlider = document.getElementById("proSlider");
+    const proLabel = document.getElementById("proLabel");
+    const proVal = document.getElementById("proVal");
+    const ISO_STEPS = [50, 100, 200, 400, 800, 1600, 3200];
+    function renderPro() {
+      const keys = ["ISP", "ISO", "SS", "WB", "MF"];
+      proRow.innerHTML = keys.map(k => `<button class="pro-cell ${state.proKey === k ? "active" : ""}" data-k="${k}"><span>${k}</span><strong>${state.pro[k]}</strong></button>`).join("");
+      proRow.querySelectorAll(".pro-cell").forEach(el => {
+        el.onclick = () => { state.proKey = el.dataset.k; renderPro(); };
+      });
+      proLabel.textContent = state.proKey;
+      if (state.proKey === "ISO") {
+        const idx = Math.max(0, ISO_STEPS.indexOf(state.pro.ISO));
+        proSlider.min = 0; proSlider.max = ISO_STEPS.length - 1; proSlider.value = idx;
+        proVal.textContent = state.pro.ISO;
+        proSlider.oninput = () => { state.pro.ISO = ISO_STEPS[Number(proSlider.value)]; renderPro(); };
+      } else {
+        proSlider.min = 0; proSlider.max = 100; proSlider.value = 50;
+        proVal.textContent = state.pro[state.proKey];
+        proSlider.oninput = () => {
+          if (state.proKey === "WB") state.pro.WB = `${3200 + Number(proSlider.value) * 48}K`;
+          if (state.proKey === "SS") state.pro.SS = `1/${Math.max(15, Number(proSlider.value) * 10)}`;
+          if (state.proKey === "MF") state.pro.MF = Number(proSlider.value) < 10 ? "AF" : `${(Number(proSlider.value) / 20).toFixed(1)}m`;
+          renderPro();
+        };
+      }
+    }
+    renderPro();
+
+    // Top controls
+    const evBtn = document.getElementById("evBtn");
+    evBtn.onclick = () => {
+      const steps = [-2, -1, -0.5, 0, 0.5, 1, 2];
+      state.ev = steps[(steps.indexOf(state.ev) + 1) % steps.length];
+      evBtn.textContent = `EV ${state.ev > 0 ? "+" : ""}${state.ev.toFixed(1).replace(".", ",")}`;
+    };
+
+    document.getElementById("flashBtn").onclick = (e) => {
+      state.flash = !state.flash;
+      e.currentTarget.classList.toggle("active", state.flash);
+    };
+    document.getElementById("gridBtn").onclick = (e) => {
+      state.grid = !state.grid;
+      e.currentTarget.classList.toggle("active", state.grid);
+    };
+    document.getElementById("gridBtn").classList.add("active");
+
+    const lutToggleBtn = document.getElementById("lutToggleBtn");
+    function syncLutUi() {
+      lutToggleBtn.classList.toggle("active", state.lutOn);
+      lutToggleBtn.innerHTML = `<span class="lut-dot"></span>${state.lutOn ? "LUT ON" : "LUT"}`;
+      updateHud();
+    }
+    syncLutUi();
+    lutToggleBtn.onclick = () => {
+      state.lutOn = !state.lutOn;
+      if (state.lutOn && state.lutId === "none") state.lutId = "apple_log";
+      syncLutUi();
+    };
+
+    document.getElementById("lutSheetBtn").onclick = () => {
+      sheetTitle.textContent = "LUT PRESET";
+      sheetContent.innerHTML = `
+        <div class="menu-grid">
+          ${LUTS.map(l => `<button class="m-tile ${state.lutId === l.id && state.lutOn ? "active" : ""}" data-lut="${l.id}">${l.name}</button>`).join("")}
+        </div>
+        <div class="range-line">
+          <span>INTENSITAS</span>
+          <input type="range" id="lutInt" min="0" max="100" value="${Math.round(state.lutIntensity * 100)}" />
+          <span id="lutIntVal">${Math.round(state.lutIntensity * 100)}%</span>
+        </div>
+      `;
+      sheetContent.querySelectorAll("[data-lut]").forEach(btn => {
+        btn.onclick = () => {
+          state.lutId = btn.dataset.lut;
+          state.lutOn = state.lutId !== "none";
+          syncLutUi();
+          document.getElementById("lutSheetBtn").click();
+        };
+      });
+      const el = document.getElementById("lutInt");
+      el.oninput = () => {
+        state.lutIntensity = Number(el.value) / 100;
+        document.getElementById("lutIntVal").textContent = `${el.value}%`;
+      };
+      sheet.classList.add("open");
+    };
+
+    document.getElementById("menuBtn").onclick = () => {
+      sheetTitle.textContent = "KONTROL & GLASS";
+      sheetContent.innerHTML = `
+        <div class="menu-grid">
+          ${RATIOS.map(r => `<button class="m-tile ${state.ratio === r ? "active" : ""}" data-r="${r}">${r}</button>`).join("")}
+          ${GLASS_MODES.map(g => `<button class="m-tile ${state.glassMode === g ? "active" : ""}" data-g="${g}">${g}</button>`).join("")}
+          <button class="m-tile ${state.watermark ? "active" : ""}" id="wmToggle">WATERMARK</button>
+          <button class="m-tile ${state.tracking ? "active" : ""}" id="trkToggle">TRACKING</button>
+          <button class="m-tile ${state.grid ? "active" : ""}" id="grdToggle">GRID</button>
+        </div>
+        <div class="range-line">
+          <span>JERNIH</span>
+          <input type="range" id="glassRange" min="10" max="90" value="${Math.round(state.glassClear * 100)}" />
+          <span id="glassVal">${Math.round(state.glassClear * 100)}%</span>
+        </div>
+      `;
+      sheetContent.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { state.ratio = b.dataset.r; updateHud(); document.getElementById("menuBtn").click(); });
+      sheetContent.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { state.glassMode = b.dataset.g; applyGlassStyle(); document.getElementById("menuBtn").click(); });
+      document.getElementById("wmToggle").onclick = () => { state.watermark = !state.watermark; document.getElementById("menuBtn").click(); };
+      document.getElementById("trkToggle").onclick = () => { state.tracking = !state.tracking; state.mode = "SINEMATIK"; document.getElementById("menuBtn").click(); };
+      document.getElementById("grdToggle").onclick = () => { state.grid = !state.grid; document.getElementById("menuBtn").click(); };
+      const gr = document.getElementById("glassRange");
+      gr.oninput = () => {
+        state.glassClear = Number(gr.value) / 100;
+        document.getElementById("glassVal").textContent = `${gr.value}%`;
+        applyGlassStyle();
+      };
+      sheet.classList.add("open");
+    };
+
+    document.getElementById("closeSheetBtn").onclick = () => sheet.classList.remove("open");
+
+    document.querySelectorAll(".z-btn").forEach(btn => {
+      btn.onclick = () => {
+        state.zoom = Number(btn.dataset.z);
+        document.querySelectorAll(".z-btn").forEach(b => b.classList.toggle("active", b === btn));
+      };
+    });
+
+    document.getElementById("lockBtn").onclick = (e) => {
+      state.locked = !state.locked;
+      e.currentTarget.classList.toggle("active", state.locked);
+      e.currentTarget.textContent = state.locked ? "LOCK" : "AE";
+    };
+
+    document.getElementById("trackBtn").onclick = (e) => {
+      state.tracking = !state.tracking;
+      if (state.tracking) state.mode = "SINEMATIK";
+      e.currentTarget.classList.toggle("active", state.tracking);
+      updateHud();
+    };
+
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      focusRing.style.display = "block";
+      focusRing.style.left = `${e.clientX - rect.left}px`;
+      focusRing.style.top = `${e.clientY - rect.top}px`;
+      clearTimeout(window.__ft);
+      window.__ft = setTimeout(() => { focusRing.style.display = "none"; }, 700);
+      if (state.mode === "SINEMATIK") {
+        state.trackPt = { x: nx, y: ny };
+        state.tracking = true;
+        prevGray = null;
+      }
+    });
+
+    document.getElementById("switchBtn").onclick = () => {
+      state.facing = state.facing === "environment" ? "user" : "environment";
+      showToast(state.facing === "environment" ? "Kamera belakang" : "Kamera depan");
+      startCamera();
+    };
+    document.getElementById("retryCamBtn").onclick = () => {
+      showToast("Menghubungkan kamera");
+      startCamera();
+    };
+
+    const thumbBtn = document.getElementById("galleryBtn");
+    document.getElementById("shutterBtn").onclick = () => {
+      if (state.mode === "VIDEO" || state.mode === "GERAK LAMBAT") {
+        state.recording = !state.recording;
+        updateHud();
+        return;
+      }
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+      state.photos.unshift(dataUrl);
+      thumbBtn.innerHTML = `<img src="${dataUrl}" alt="thumb" />`;
+    };
+
+    const gallery = document.getElementById("gallery");
+    const galleryGrid = document.getElementById("galleryGrid");
+    thumbBtn.onclick = () => {
+      galleryGrid.innerHTML = state.photos.length
+        ? state.photos.map((src, i) => `<div class="g-item"><img src="${src}" alt="photo" /><a href="${src}" download="lumixcam_${i + 1}.jpg">SIMPAN</a></div>`).join("")
+        : `<div style="color:var(--muted);font-size:11px;">Belum ada foto.</div>`;
+      gallery.classList.add("open");
+    };
+    document.getElementById("closeGalleryBtn").onclick = () => gallery.classList.remove("open");
+
+    const introScreen = document.getElementById("introScreen");
+    const enterCamBtn = document.getElementById("enterCamBtn");
+    function dismissIntro() {
+      introScreen.classList.add("hide");
+    }
+    enterCamBtn.addEventListener("click", dismissIntro);
+    setTimeout(dismissIntro, 3200);
+
+    // Tidak memanggil getUserMedia otomatis saat buka agar tidak memunculkan popup di awal
+    updateHud();
+  </script>
 </body>
 </html>
